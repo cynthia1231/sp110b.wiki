@@ -1,6 +1,7 @@
 # 0216w1
 
 ## Environment setting
+
 ### gcc、MSYS2、WSL
 
 MSYS2 & WSL ➙ `windows`模擬`Linux` (佔用空間大)
@@ -10,7 +11,8 @@ WSL › MSYS2 › VS code
 主要使用 ➙ gcc & C
 
 > 生成.exe `step`
-> > 高階lang ➙ 編譯器 ➙ 組合lang ➙ 組譯器 ➙ 目的碼 ➙ 連結器 ➙ .exe ➙ 載入器 ➙ Memory ➙➙ 開始執行
+
+     高階lang ➙ 編譯器 ➙ 組合lang ➙ 組譯器 ➙ 目的碼 ➙ 連結器 ➙ .exe ➙ 載入器 ➙ Memory ➙➙ 開始執行
 
 ## How to use gcc
 ### EXECUTE `C`
@@ -50,9 +52,12 @@ gcc -c hola.s -o hola.o
 
 ***
 
+
 # 0223w2
 
-## 動態分配
+
+## C
+### 動態分配
 ```c
 malloc()   //分配動態矩陣、速度慢、usual自製
 
@@ -68,7 +73,8 @@ if(x==NULL){
 free(x);   //malloc ∞ free, otherwise 卡memory
 ```
 
-## Calculus in C
+
+### Calculus
 ```c
 #include <stdio.h>
 #include <math.h>
@@ -122,12 +128,91 @@ int main() {
 ## 組譯器
 將 `組合lang ➙ 機器碼`
 > 組合lang ➙ `組譯器` ➙ 目的檔 / .exe
-![assembler]()
+![assembler](https://github.com/cynthia1231/sp110b/blob/master/assembler.png)
+
 
 ### 原理
 > 絕對定址
 
-
 > 相對於PC定址
 
+
+### 2階段組譯
+
+1. 運算元轉換:
+> * 指令名稱 ➙ 機器lang
+> * ex. LD ➙ 00, ST ➙ 01
+
+2. 參數:
+> * 暫存器 ➙ 代號 / 符號 ➙ 機器位址
+> * ex. R1 ➙ 1 / A ➙ 000C, B ➙ 0010
+
+3. 資料:
+> * 原始程式中-資料常數 ➙ 內部-機器碼
+> * ex. 29 ➙ 001D
+
+4. 目的碼產生:
+> * 根據指令格式 ➙ 目的碼, OUTPUT to 目的檔
+
+### 映像檔
+> 最簡單目的碼
+> 組合lang ➙ `組譯器` ➙ 映像檔 (相對定址)
+![yingxiang](https://github.com/cynthia1231/sp110b/blob/master/yingxiang%20.jpg)
+
+## 組譯器演算法
+![zuyi]()
+### 第一階段
+`計算符號位址`
+> 決定each`指令`memory大小 ➙ 計算each`行`位址 ➙ 儲存each`標籤&變數`位址
+> * A ➙ 0x000C, B ➙ 0x0010
+
+### 第二階段
+`組譯指令 & 資料`
+1. 指令OP ➙ 機器碼
+> * LD ➙ 00, ST ➙ 01
+
+2. 指令參數 ➙ 機器碼
+> * R1 ➙ 1, B ➙ 000C
+
+3. 資料定義指令 ➙ 位元值
+> * WORD B 29 ➙ 0000001D
+
+4. ➙ 目的碼 and OUTPUT
+
 `https://www.slideshare.net/ccckmit/4-73472893`
+
+## 連結 & 載入
+### Introduction
+#### 目的檔
+- 由`程式機器碼` & `資料碼` 所組成的 `格式化檔案結構`
+- if 外部標記
+    -  MUST keep it to 連結時進行處裡
+- 通常會有`程式段 .text`、`資料段 .data`、`BSS段 .bss`、`堆積段 .heap`、`堆疊段 .stack`，另外還有`除錯段`、`符號表`、`字串表` ...
+
+#### 執行檔
+- After finish connected
+- **Windows**: `test.exe`, `csc.exe`... 與副檔名相關
+- **Linux**: `a.out`, `test.o`... 寫在檔案裡
+
+#### 連接器
+- many目的檔`連結`one執行檔 的程式
+
+#### 載入器
+- 可執行檔`載入`到記憶體當中執行 的程式
+
+
+### 載入器
+`EASY WAY(for PIC)` 
+
+> 1. 目的檔 載入 記憶體
+> 2. COUNTER 設為 載入起始點
+```py
+Algorithm SimpleLoader
+Input objFile  // 拿取目的檔
+	memoryCode = loadFile(objFile);  // 把目的檔放入記憶體
+	PC = memoryCode.startAddress;  // 把記憶體起始位置丟給PC
+End Algorithm
+```
+`cons:`一旦crash掉，會陷入無窮迴圈 ➙ 設定載入時間，超時中斷
+
+`https://www.slideshare.net/ccckmit/5-73472900`
