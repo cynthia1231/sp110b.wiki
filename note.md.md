@@ -160,7 +160,7 @@ int main() {
 ![yingxiang](https://github.com/cynthia1231/sp110b/blob/master/yingxiang%20.jpg)
 
 ## 組譯器演算法
-![zuyi]()
+![zuyi](https://github.com/cynthia1231/sp110b/blob/master/zuyi.jpg)
 ### 第一階段
 `計算符號位址`
 > 決定each`指令`memory大小 ➙ 計算each`行`位址 ➙ 儲存each`標籤&變數`位址
@@ -1434,13 +1434,13 @@ clean:
 `偽多工系統`，把多個程式一個一個執行。任何一個程式當機都會到導致系統失效。
 
 ### 單行程sys v.s 多工sys
-![xingcheng]()
+![xingcheng](https://github.com/cynthia1231/sp110b/blob/master/xingcheng%20.jpg)
 
 ## 行程動作
 1. 使用CPU `計算`
 2. 使用Input/Output
-![xc-dongzuo]()
-![xc-]()
+![xc-dongzuo](https://github.com/cynthia1231/sp110b/blob/master/xc-dongcheng.jpg)
+![xc-](https://github.com/cynthia1231/sp110b/blob/master/xc-.jpg)
 
 ## 排程
 ### 排程問題
@@ -1572,13 +1572,13 @@ clean:
 ```
 #### 常見 MMU硬體
 - `重定位暫存器` 最簡單的暫存器，存在安全疑慮
-![MMU-1]()
+![MMU-1](https://github.com/cynthia1231/sp110b/blob/master/MMU-1.jpg)
 - `基底界線暫存器` 多了基底/界線功能，提供硬體保護措施
-![MMU-2]()
+![MMU-2](https://github.com/cynthia1231/sp110b/blob/master/MMU-2.jpg)
 - `分段表` 分段機制，含many基底界線暫存器
-![MMU-3]()
+![MMU-3](https://github.com/cynthia1231/sp110b/blob/master/MMU-3.jpg)
 - `分頁表` 分頁機制，一直讀分頁表速度會很慢，所以裡面有TLB，讀取速度會變快
-![MMU-4]()
+![MMU-4](https://github.com/cynthia1231/sp110b/blob/master/MMU-4.jpg)
 
 ## 磁區結構
 ### 磁區分配
@@ -1620,7 +1620,7 @@ clean:
 
 ## Linux
 ### 基本架構
-![linux]()
+![linux](https://github.com/cynthia1231/sp110b/blob/master/linux.jpg)
 
 ### 行程管理
 - 使用 `fork()` 分叉出新行程
@@ -1654,11 +1654,302 @@ clean:
 ***
 
 # 0420w10
+`https://github.com/ccc-c/minilisp`
+`https://github.com/cccbook/sicpjs`
+## 函數式編程 Functional programming
+```c
+return a == 1 ? a : b   // a = 1回傳a，否則回傳b
+return a ? a : b        // a != 0 回傳a，否則回傳b
+
+//return a ? a : b ? b : a 
+return a ? a        
+         : b ? b 
+         : a 
+if(a!=0){
+	return a
+}
+else{
+        if(b!=0) return b
+	return a
+}
+```
+### Pair
+> 在雲端上最適合使用這種方式儲存。
+> 資料結構很多都只要取到容器的頭和尾就可以完成，使用pair就可以完成
+```c
+function pair(x, y) {
+    return m => m(x, y);
+    // return function(m) { return m(x,y);}
+}
+
+function head(z) {
+    return z((p, q) => p);
+    // return z(function(p, q) {return p;})
+}
+
+function tail(z) {
+    return z((p, q) => q);
+}
+```
+`list = pair(1, pair(2, pair(3, pair(4 , null))))`
+
+### Map
+> 大數據分析很常用的方法 ➙ 先map(對all都做一個函數)再reduce
+```c
+const one_through_four = list(1, 2, 3, 4);
+function map(fun, items) {
+    return is_null(items)
+    ? null
+    : pair(fun(head(items)), map(fun, tail(items)));
+}
+var ten = map((x)=>x*10, one_through_four)
+list_print(ten)  // 10, 20, 30, 40
+```
+### Lisp
+`https://github.com/ccc-c/minilisp`
+> `in wsl`使用minilisp來執行test.sh(指令)
+```sp
+('a)  ## 傳回 a
+(+ 1 2)  ## 傳回 3
+(- 3 5 7)  ## 傳回 -9
+
+
+(cons 'a 'b)  ## 定義a是頭b是尾，像是pair的用法
+(cons 'a (cons 'b (cons 'c ())))
+(car '(a b c))  ## 取頭，可以得到a
+(cdr '(a b c))  ## 取尾，可以得到(b c)
+
+if在幹嘛 = =
+
+(eq 'foo 'foo)  ## 判斷使否相等，傳回t或是f
+
+(gensym)   ##會自己生成一個變數 gensym G__0 
+
+((lambda (x) (+ x x x)) 3)   ## 3傳入到前面的x，裡面的3x是回傳值
+```
+
 ***
 
 # 0427w11
+## race condition
+> `in Linux` 如果程式碼在背景執行(使用&，加在執行檔後面)，無法`ctrl+C`需使用`kill`
+1. race.c
+```c
+#include <stdio.h>
+#include <pthread.h>
 
+#define LOOPS 100000000
+int counter = 0;
+
+void *inc()
+{
+  for (int i=0; i<LOOPS; i++) {
+    counter = counter + 1;
+  }
+  return NULL;
+}
+
+void *dec()
+{
+  for (int i=0; i<LOOPS; i++) {
+    counter = counter - 1;
+  }
+  return NULL;
+}
+
+
+int main() 
+{
+  pthread_t thread1, thread2;
+
+  pthread_create(&thread1, NULL, inc, NULL);
+  pthread_create(&thread2, NULL, dec, NULL);
+
+  pthread_join( thread1, NULL);
+  pthread_join( thread2, NULL);
+  printf("counter=%d\n", counter);    // not 0，between 1億 and -1億
+                                      // cause of 組合lang，在程序互相交錯時，值會錯亂
+    /*
+    	R1 = C
+    	R1 = R1 + 1
+    	C = R1
+    */
+    /*
+    	R1 = C
+    	R1 = R1 -1
+    	C = R1
+    */
+}
+
+```
+`需使用`
+2. norace.c
+```c
+#include <stdio.h>
+#include <pthread.h>
+
+pthread_mutex_t mutex1 = PTHREAD_MUTEX_INITIALIZER;
+#define LOOPS 100000
+int counter = 0;
+
+void *inc()
+{
+  for (int i=0; i<LOOPS; i++) {
+    pthread_mutex_lock( &mutex1 );  // 採用互斥鎖的鎖定方式
+    counter = counter + 1;
+    pthread_mutex_unlock( &mutex1 );
+  }
+  return NULL;
+}
+
+void *dec()
+{
+  for (int i=0; i<LOOPS; i++) {
+    pthread_mutex_lock( &mutex1 );
+    counter = counter - 1;
+    pthread_mutex_unlock( &mutex1 );
+  }
+  return NULL;
+}
+
+
+int main() 
+{
+	pthread_t thread1, thread2;
+
+	pthread_create(&thread1, NULL, inc, NULL);
+  pthread_create(&thread2, NULL, dec, NULL);
+
+  pthread_join( thread1, NULL);
+  pthread_join( thread2, NULL);
+  printf("counter=%d\n", counter);  // 執行always 0
+}
+```
+
+## 生產者消費者問題
+```
+也稱有限緩衝問題（Bounded-buffer problem），如果解決方法不夠完善，則容易出現死結的情況
+```
+> 生產者的主要作用是生成一定量的數據放到緩衝區中，然後重複此過程。與此同時，消費者也在緩衝區消耗這些數據。該問題的關鍵就是要保證生產者不會在緩衝區滿時加入數據，消費者也不會在緩衝區中空時消耗數據。
+
+## 哲學家用餐問題
+` 需要哲學家同時拿起叉子才會發生問題(死結)，這個代表很少發生的Bug，所以在偵測上也會比較麻煩。`
+> 做以下兩件事情之一：吃飯，或者思考。
+
+> 吃東西的時候，他們就停止思考，思考的時候也停止吃東西。餐桌上有五碗義大利麵，每位哲學家之間各有一支餐叉。因為用一支餐叉很難吃到義大利麵，所以假設哲學家必須用兩支餐叉吃東西。
+
+## Fork
+> 讓一個應用程式產生很多行程(process)，他有傳回值，假如return == 0 代表是新產生的process`
+### posix
+> 可移植作業系統介面(Portable Operating System Interface of UNIX，縮寫為 POSIX )，是一種標準
+### process
+> 行程，代表一個程式可以運行多次，執行一次多一個行程(有的也會出現多個行程)，行程大多運行在背景，使用ps可以查看process
+1. fork2.c
+```c
+#include <stdio.h> 
+#include <sys/types.h> 
+#include <unistd.h>                       // linux環境下才可引入
+
+int main() { 
+    printf("%-5d : enter\n", getpid());  // getpid() 查看thread進行狀況
+	/* 還沒有fork()，只有一個process
+4100  : enter
+    */
+    fork();                              // 使用unistd.h，一個行程分叉成父子兩個行程
+    printf("%-5d : after 1st fork\n", getpid());
+	/* fork()一次，兩個個process 
+4100  : after 1st fork
+4101  : after 1st fork
+	*/
+    fork();                              // 兩個行程又分別分叉出兩對父子，所以變成四個行程。
+    printf("%-5d : Hello world!\n", getpid());
+    /* fork()兩次，四個process 
+4100  : Hello world!
+4102  : Hello world!
+4101  : Hello world!
+4103  : Hello world!
+	*/
+}
+```
+
+### 多工處裡
+> 現在作業系統，一開始會執行`init`，後面會使用`fork`分出一個`shell`，讓我們可以使用指令控制電腦做其他事情。
+> 有多工，在電腦運行應用程式當機的時候，只要`切``斷`fork的分支就可以，不用重新開機。
+
+### exec
+> process的切換
+1. execvp1.c
+```c
+#include <stdio.h>
+#include <unistd.h>
+
+int main() {
+  char *arg[] = {"ls", "-l", NULL };
+  printf("execvp():before\n");
+  execvp(arg[0], arg);          // unistd.h，可把 process 換成上面的指令 ls
+  printf("execvp():after\n");   // test
+}
+```
+
+### system
+
+1. mysystem1.c
+```
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/types.h> 
+#include <sys/wait.h>
+
+int mysystem(char *arg[]) {
+  if (fork()==0) {             // let child process exec ls -l, parent keep going
+    execvp(arg[0], arg);       // child : exec("ls -l")
+  }
+  int status;
+  wait(&status);               // wait ∞ fork來用，fork執行完才retrun
+  return status;
+}
+
+int main() {
+  char *arg[] = {"ls", "-l", NULL };
+  mysystem(arg);
+  printf("main end!\n");
+}
+
+```
+2. system1.c
+```c
+#include <stdio.h>
+#include <stdlib.h>
+
+int main() {
+  system("ls -l");              // c的原生函數，可以呼叫指令，不會結束到原生函數
+  printf("main end!\n");
+}
+```
+
+### Zombie
+`記憶體會被占用`如果可以遠端讓別人的電腦使用fork指令，就會讓電腦爆炸(殭屍炸彈)
 ***
+1. zombie.c
+```c
+#include <stdlib.h>
+#include <sys/types.h>
+#include <unistd.h>
+int main () {
+  pid_t child_pid;
+  /* Create a child process. */
+  child_pid = fork ();                  // 創造進程讓電腦產生垃圾
+  if (child_pid > 0) {
+    /* This is the parent process. Sleep for a minute. */
+    sleep (60);
+  } else {
+    /* This is the child process. Exit immediately. */
+    exit (0);  // child pocess become zombie
+  }
+  return 0;
+}
+
+```
 
 # 0504w12
 ***
