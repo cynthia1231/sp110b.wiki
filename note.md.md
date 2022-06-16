@@ -892,9 +892,790 @@ https://github.com/ccc-c/rubi/
 
 # 0316w5
 ## C6
-`https://github.com/ccc-c/c6`
-```gcc
-$ gcc -w c6.c -o c6     //-w ➙ 忽略all警告 / -W ➙ 警告 / -Wall ➙ 出現all警告
-$ ./c6 test/hello.c
-$ ./c6 -s test/hello.c  //加-s ➙ 印出組合lang
+> https://github.com/ccc-c/c6
+
+> https://github.com/ccc-c/c6/wiki/vm
+
+`$ gcc -w c6.c -o c6`  -w ➙ 忽略all警告 / -W ➙ 警告 / -Wall ➙ 出現all警告
+`$ ./c6 -s test/hello.c`  -s ➙ 印出組合lang
+
+### 自我編譯
+#### c6.c
+```c
+int vm(int argc, char **argv) {
+  int *t;
+  // 虛擬機: setup stack
+  bp = sp = (int *)((int)sp + poolsz);
+  *--sp = EXIT;     // call exit if main returns
+  *--sp = PSH; t = sp;
+  *--sp = argc;     // 把 argc,argv 放入堆疊，這樣 main(argc,argv) 才能取得
+  *--sp = (int)argv; 
+  *--sp = (int)t;   // 推入返回點，最後 RET 時會跳回 t=sp 指定的位址，接著呼叫 EXIT 離開
+  return run(pc, bp, sp);
+}
 ```
+
+## asm
+1. sum
+```asm
+$ ./c6 test/sum.c
+sum(10)=55
+exit(0) cycle = 303
+$ ./c6 -s test/sum.c
+1: #include <stdio.h>
+2: 
+3: // sum(n) = 1+2+...+n
+4: int sum(int n) {
+5:   int s;
+6:   int i;
+7:   s=0;
+    1:660098     ENT  2
+    3:6600A8     LEA  -1   ## LEA是負的代表區域變數，-1代表第一個區域變數
+    5:6600B8     PSH    
+    6:6600C0     IMM  0
+    8:6600D0     SI
+8:   i=1;
+    9:6600D8     LEA  -2
+    B:6600E8     PSH
+    C:6600F0     IMM  1
+    E:660100     SI
+9:   while (i <= n) {
+    F:660108     LEA  -2
+   11:660118     LI
+   12:660120     PSH
+   13:660128     LEA  2
+   15:660138     LI
+   16:660140     LE
+   17:660148     BZ  0?
+10:     s = s + i;
+   19:660158     LEA  -1
+   1B:660168     PSH
+   1C:660170     LEA  -1
+   1E:660180     LI
+   1F:660188     PSH
+   20:660190     LEA  -2
+   22:6601A0     LI
+   23:6601A8     ADD
+   24:6601B0     SI
+11:     i ++;
+   25:6601B8     LEA  -2
+   27:6601C8     PSH
+   28:6601D0     LI
+   29:6601D8     PSH
+   2A:6601E0     IMM  1
+   2C:6601F0     ADD
+   2D:6601F8     SI
+   2E:660200     PSH
+   2F:660208     IMM  1
+   31:660218     SUB
+12:   }
+13:   return s;
+   32:660220     JMP  F:660108
+   34:660230     LEA  -1  
+   36:660240     LI
+   37:660248     LEV
+14: }
+   38:660250     LEV    ## 離開副程式，回到呼叫點的下一個位置(43)
+15:
+16: int main() {
+17:   printf("sum(10)=%d\n", sum(10));  ## 這裡呼叫副程式sum
+   39:660258     ENT  0      ## 進入程式碼
+   3B:660268     ADDR 0:6A00A0   ## ADDR 代表資料段第0個位置，6A00A0代表地址
+   3D:660278     PSH         ## 推到堆疊...
+   3E:660280     IMM  10     ## 載入立即值 n
+   40:660290     PSH
+   41:660298     JSR  1:660098  ## 前面代表回到第幾個指令，回到660098
+   43:6602A8     ADJ  1      ## 調整堆疊，還原成呼叫sum之前的狀態
+   45:6602B8     PSH         ## 推入 55
+   46:6602C0     PRTF        ## 印出 55 # sum(10)，並拿出印出的數
+   47:6602C8     ADJ  2		 ## 拿掉印出的內容，調整堆疊
+18:   return 0;
+   49:6602D8     IMM  0      ## 讓立即值 n = 0(return 0)
+   4B:6602E8     LEV         ## 離開程式碼 return
+19: }
+   4C:6602F0     LEV
+```
+
+2. fib
+```asm
+$ ./c6 test/fib.c
+f(7)=13
+exit(8) cycle = 920
+
+$ ./c6 -s test/fib.c
+1: #include <stdio.h>
+2: 
+3: int f(int n) {
+4:   if (n<=0) return 0;
+    1:930098     ENT  0
+    3:9300A8     LEA  2
+    5:9300B8     LI
+    6:9300C0     PSH
+    7:9300C8     IMM  0
+    9:9300D8     LE
+    A:9300E0     BZ  0?
+    C:9300F0     IMM  0
+    E:930100     LEV
+5:   if (n==1) return 1;
+    F:930108     LEA  2
+   11:930118     LI
+   12:930120     PSH
+   13:930128     IMM  1
+   15:930138     EQ
+   16:930140     BZ  0?
+   18:930150     IMM  1
+   1A:930160     LEV
+6:   return f(n-1) + f(n-2);
+   1B:930168     LEA  2  ## 載入區域變數，做n-1，0和1已經被用掉了，用在返回點和存儲bp
+   1D:930178     LI      ## 載入整數n
+   1E:930180     PSH     ## 推入2
+   1F:930188     IMM  1  ## 做n-1
+   21:930198     SUB
+   22:9301A0     PSH
+   23:9301A8     JSR  1:930098  ## 遞迴
+   25:9301B8     ADJ  1
+   27:9301C8     PSH     ## 為了做加法
+   28:9301D0     LEA  2  ## 載入區域變數，做n-2
+   2A:9301E0     LI
+   2B:9301E8     PSH
+   2C:9301F0     IMM  2  ## a = 2
+   2E:930200     SUB     ## n-2  # n-a
+   2F:930208     PSH 
+   30:930210     JSR  1:930098  ## 遞迴
+   32:930220     ADJ  1
+   34:930230     ADD
+   35:930238     LEV
+7: }
+   36:930240     LEV
+8:
+9: int main() {
+10:   printf("f(7)=%d\n", f(7));
+   37:930248     ENT  0
+   39:930258     ADDR 0:9700A0
+   3B:930268     PSH
+   3C:930270     IMM  7
+   3E:930280     PSH
+   3F:930288     JSR  1:930098
+   41:930298     ADJ  1
+   43:9302A8     PSH
+   44:9302B0     PRTF
+   45:9302B8     ADJ  2
+11: }
+   47:9302C8     LEV
+```
+
+## 遞迴下降
+`高級編譯器`
+```c
+void stmt() {
+  int *a, *b;                         // 陳述 statement
+  if (tk == If) {                     // if
+    next();
+    if (tk == '(') next(); else { printf("%d: open paren expected\n", line); exit(-1); }
+    expr(Assign);
+    if (tk == ')') next(); else { printf("%d: close paren expected\n", line); exit(-1); }
+    *++e = BZ; b = ++e;
+    stmt();
+    if (tk == Else) {                 // else
+      *b = (int)(e + 3); *++e = JMP; b = ++e;
+      next();
+      stmt();
+    }
+    *b = (int)(e + 1);
+  }
+  else if (tk == While) {             // while
+    next();
+    a = e + 1;                        // 記住位置
+    if (tk == '(') next(); else { printf("%d: open paren expected\n", line); exit(-1); }
+    expr(Assign);                     // 執行
+    if (tk == ')') next(); else { printf("%d: close paren expected\n", line); exit(-1); }
+    *++e = BZ; b = ++e;               // 記住next機器碼位置  
+                                      // BZ是代表 0 的時候跳，這裡是跳出迴圈
+    stmt();
+    *++e = JMP; *++e = (int)a;        // 跳到a記住的位置
+    *b = (int)(e + 1);                // exp失敗，跳離開
+  }
+  else if (tk == Do){
+    next();
+    a = e + 1;
+    stmt();
+    if (tk == While) next(); else { printf("%d: open while expected\n", line); exit(-1); }
+    if (tk == '(') next(); else { printf("%d: open paren expected\n", line); exit(-1); }
+    expr(Assign);
+    if (tk == ')') next(); else { printf("%d: close paren expected\n", line); exit(-1); }
+    if (tk == ';') next(); else { printf("%d: close ; expected\n", line); exit(-1); }
+    *++e = BNZ; *++e = (int)a;        // BNZ是代表不是 0 的時候跳，這裡是跳入迴圈
+  }
+  else if (tk == Return) {            // return 
+    next();
+    if (tk != ';') expr(Assign);
+    *++e = LEV;
+    if (tk == ';') next(); else { printf("%d: semicolon expected\n", line); exit(-1); }
+  }
+  else if (tk == '{') {               // 區塊 {...}
+    next();
+    while (tk != '}') stmt();
+    next();
+  }
+  else if (tk == ';') {               // ; 空陳述
+    next();
+  }
+  else {                              // 指定 assign
+    expr(Assign);
+    if (tk == ';') next(); else { printf("%d: semicolon expected\n", line); exit(-1); }
+  }
+}
+```
+> 新增 `for` & `do while` 功能，需要在 `enum` +代號 和 `int compile` +字串
+
+> if `c6` 看懂了... ➙創造自己lang ➙自己編譯 ➙自己做VM
+
+***
+
+# 0323w6
+[asm review](https://gitlab.com/ccc110/sp/-/blob/master/05-asm/x86%E7%9A%84%E7%B5%84%E5%90%88%E8%AA%9E%E8%A8%80.md)
+[example](https://cs.lmu.edu/~ray/notes/gasexamples/)
+## gcc
+`$ gcc -S footbar.c -o foobar_mac.s`
+
+`$ gcc -S --verbose-asm footbar.c -o foobar_mac.s` 組合lang詳細註解
+
+`$ gcc -O3 ` **優化**程式碼變到最短
+
+`$ gcc -c -fPIC` 讓程式碼不用重新定位
+
+## x86組合lang
+### 參數: ¹rax 、 ²rdi 、 ³rdx 、 ⁴rcs 、 ⁵r7 、 ⁶r8
+⁶ 之後放_stack_
+`x86函數回傳值 ➙ rdx`
+1. hello.s
+```asm
+# ----------------------------------------------------------------------------------------
+# Writes "Hello, World" to the console using only system calls. Runs on 64-bit Linux only.
+# To assemble and run:
+#
+#     gcc -c hello.s && ld hello.o && ./a.out
+#
+# or
+#
+#     gcc -nostdlib hello.s && ./a.out
+# ----------------------------------------------------------------------------------------
+
+        .global _start
+
+        .text
+_start:
+        # write(1, message, 13)
+        mov     $1, %rax                # system call 1 is write
+        mov     $1, %rdi                # file handle 1 is stdout
+        mov     $message, %rsi          # address of string to output
+        mov     $13, %rdx               # number of bytes
+        syscall                         # invoke operating system to do the write
+
+        # exit(0)
+        mov     $60, %rax               # system call 60 is exit
+        xor     %rdi, %rdi              # we want return code 0
+        syscall                         # invoke operating system to exit
+message:
+        .ascii  "Hello, world\n"
+```
+> 暫存器`esp`32bit、`rsp`64bit
+```
+EBP ➙ 框架暫存器(定位點)，函數執行完要退回去都可以用
+
+use _sp_去跑位置，execute code
+```
+2. foobar.c
+```c
+#include <stdio.h>
+
+int foobar(int a, int b, int c)
+{
+    int xx = a + 2;
+    int yy = b + 3;
+    int zz = c + 4;
+    int sum = xx + yy + zz;
+
+    return xx * yy * zz + sum;
+}
+
+int main()
+{
+    int r = foobar(77, 88, 99);
+    printf("r=%d\n", r);
+}
+```
+
+`$ gcc -fverbose-asm -S fib.c -o fib.s`
+
+`https://eli.thegreenplace.net/2011/02/04/where-the-top-of-the-stack-is-on-x86`
+
+```asm
+    .file    "foobar.c"
+    .text
+    .globl    _foobar
+    .def    _foobar;    .scl    2;    .type    32;    .endef
+_foobar:
+# 進入函數前置堆疊操作，每一個副程式都會有一個ebp
+    pushl    %ebp     # 保存上一層的框架暫存器(stack位置)
+    movl    %esp, %ebp     # 把目前位置設成ebp
+    subl    $16, %esp     # 保留空間會根據區域變數多寡而變化
+# int xx = a + 2;
+    movl    8(%ebp), %eax  # a, tmp95  # eax = a   ## 8(%ebp)代表ebp上面8格位置
+    addl    $2, %eax       #, tmp94    # eax = eax + 2 
+    movl    %eax, -4(%ebp) # tmp94, xx # xx = eax
+# int yy = b + 3;
+    movl    12(%ebp), %eax # b, tmp99  # eax = b
+    addl    $3, %eax       #, tmp98    # eax = eax + 3
+    movl    %eax, -8(%ebp) # tmp98, yy # yy = eax
+# int zz = c + 4;
+    movl    16(%ebp), %eax # c, tmp103  # eax = c
+    addl    $4, %eax       #, tmp102    # eax = eax + 4
+    movl    %eax, -12(%ebp) # tmp102,zz # zz = eax
+# int sum = xx + yy + zz;
+    movl    -4(%ebp), %edx # xx, tmp104  # edx = xx 
+    movl    -8(%ebp), %eax # yy, tmp105  # eax = yy
+    addl    %eax, %edx # tmp105, D.1501  # edx = edx + eax 
+    movl    -12(%ebp), %eax # zz, tmp109 # zz = eax
+    addl    %edx, %eax  # D.1501, tmp108 # eax = eax + edx
+    movl    %eax, -16(%ebp) # tmp108,sum # sum = eax
+# return xx * yy * zz + sum;
+    movl    -4(%ebp), %eax     # xx, tmp110 # eax = xx
+    imull    -8(%ebp), %eax    # yy, D.1501 # eax = eax * yy
+    imull    -12(%ebp), %eax   # zz, D.1501 # eax = eax * zz
+    movl    %eax, %edx     # D.1501, D.1501 # edx = eax
+    movl    -16(%ebp), %eax   # sum, tmp111 # sum = eax
+    addl    %edx, %eax     # D.1501, D.1501 # eax = edx + eax
+# 離開前的後置堆疊處理動作
+    leave   # 把之前保留的框架暫存器恢復
+    ret     # 跳回之前的返回點
+    .def    ___main;    .scl    2;    .type    32;    .endef
+    .globl    _main
+    .def    _main;    .scl    2;    .type    32;    .endef
+_main:
+    pushl    %ebp     # 放入stack暫存點
+    movl    %esp, %ebp     # 
+    andl    $-16, %esp     #
+    subl    $16, %esp     #  保留要stack的空間，在遞迴的時候，不會讓變數被蓋掉
+    # 上面4行是固定的主程序操作
+    call    ___main      #
+    movl    $99, 8(%esp) #, 把 99 傳給 c
+    movl    $88, 4(%esp) #, 把 88 傳給 b
+    movl    $77, (%esp)  #, 把 77 傳給 a
+    call    _foobar      #  呼叫 foobar (a=77,b=88,c=99)
+    leave
+    ret
+    .ident    "GCC: (tdm-1) 5.1.0"
+```
+## 內嵌式組合lang
+`OS啟動會需要組合lang，有時只需要一點點就會把他內嵌在C, Linux Core 有很多寫法`
+1. inline.c
+```c
+#include <stdio.h>
+#include <stdint.h>
+
+int main(int argc, char **argv)
+{
+    int32_t var1=10, var2=20, sum = 0;
+    asm volatile ("addl %%ebx,%%eax;"
+                 : "=a" (sum)              /* output: sum = EAX */
+                 : "a" (var1), "b" (var2)  /* inputs: EAX = var1, EBX = var2 */
+    );
+    printf("sum = %d\n", sum);
+    return 0;
+}
+```
+***
+
+# 0330w7
+## C 函式庫
+```c
+sudo apt install libgsl-dev
+sudo apt-get install libblas-dev
+gcc svd1.c -o svd1 -lgsl -lblas
+./svd1
+```
+
+```c
+yum install gsl-devel
+yum install libblas-devel  // 對矩陣處理
+yum install sqlite-devel   // use資料庫
+```
+> 如果使用MSYS2 安裝，use `pacman -S libgsl-dev`
+
+## Makefile
+`https://jasonblog.github.io/note/gunmake/makefile_zhong_de_,_%5E,__,__fu_hao.html`
+```makefile
+$@ ➙ 表示目標文件
+$* ➙ 表示 targets 所指定的檔案(不包含副檔名)
+$^ ➙ 表示所有的依賴文件
+$< ➙ 表示第一個依賴文件
+$? ➙ 表示比目標還要新的依賴文件列表
+?= 語法 ➙ 若變數未定義，則替它指定新的值。
+:= 語法 ➙ make 會將整個 Makefile 展開後，再決定變數的值。
+```
+```makefile
+CC := gcc       # 如果有定義,就執行
+CFLAGS = -std=c99 -O0
+TARGET = run    # 宣告變數，使用需要加 $()
+
+all: $(TARGET)  # all是make 指令下來第一個執行的目標，觸發 $(TARGET)
+
+$(TARGET): sum.c main.c  # $^ 是 sum.c 和 main.c， $@ 是 TARGET
+	$(CC) $(CFLAGS) $^ -o $@  # 執行指令 gcc -std=c99 -O0 sum.c main.c -o run
+
+clean:          # 呼叫 make clean 就會清除所有執行檔案
+	rm -f *.o *.exe $(TARGET) 
+```
+```makefile
+CC := gcc
+AR := ar
+CFLAGS = -std=c99 -O0
+TARGET = run
+LIB = libstat.a
+
+all: $(TARGET)
+
+# $(TARGET) 觸發 $(LIB) 和 main.o
+$(TARGET): $(LIB) main.o
+	$(CC) $(CFLAGS) $^ -L ./ -lstat -o $@  # -L是gcc指令，連結函式庫
+
+# $(LIB) 觸發 sum.o
+$(LIB): sum.o
+	$(AR) -r $@ $^
+
+%.o: %.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# 上面的執行結果
+# gcc -std=c99 -O0 -c sum.c -o sum.o
+# ar -r libstat.a sum.o
+# ar: creating libstat.a
+# gcc -std=c99 -O0 -c main.c -o main.o
+# gcc -std=c99 -O0 libstat.a main.o -L ./ -lstat -o run
+
+clean:
+	rm -f *.o *.a *.exe $(TARGET)
+```
+
+***
+
+# ~~0406w8~~ `Ching Ming Fest`
+***
+
+# 0413w9
+`https://speakerdeck.com/ccckmit/xi-tong-cheng-shi-di-10-zhang-zuo-ye-xi-tong`
+## Operating System
+`UNIX`__衍生出`Linux`、`macos`__、`windows`
+
+## OS的五大功能模組
+### 行程管理
+```
+打造出一個環境，讓任何程式都能輕易的執行，
+而不會受到其他程式的干擾，就好像整台電腦完全接受該程式的指揮，
+彷彿沒有其他程式存在一般。
+```
+### 記憶體管理
+```
+打造出一個方便的記憶體配置環境，
+當程式需要記憶體時，只要透過系統呼叫提出請求，
+就可以獲得所有的記憶體空間，完全不用去考慮其他程式是否存在，
+或者應該用哪一個區域的記憶體等問題，
+就好像整台電腦的記憶體都可以被該程式使用一般。
+```
+### 輸出入系統
+```
+將輸出入裝置包裝成系統函數，讓程式師不用直接面對複雜且多樣的裝置。
+作業系統的設計者會定義出通用的介面，將這些硬體的控制包裝成系統函數，
+讓輸出作業變得簡單且容易使用。
+```
+### 檔案系統
+```
+是輸出入系統的進一步延伸，主要是針對永久儲存裝置而設計的，
+其目的是讓程式師與使用者能輕易的存取想要的資料，
+而不需要考慮各種不同的儲存裝置的技術細節。
+```
+
+```
+程式設計師只要透過作業系統所提供的 "檔案輸出入函數" ，
+就能輕易的存取這些檔案。
+```
+
+```
+一般使用者也只要透過 "命令列" 或 "視窗介面"，
+就可以輕易地取得或儲存檔案，這是作業系統當中設計得非常成功的一個模組。
+```
+### 使用者介面
+```
+提供設計師與一般使用者一個方便的操作環境，
+讓使用者感覺整台電腦都在其掌控之下，毫無障礙的運行者。
+```
+
+```
+當使用者想要某個功能時，能夠很輕鬆的找到該功能以執行之。
+```
+
+```
+在早期，使用者通常透過命令列介面以指令的方式使用電腦，但是這種方式並不容易使用。
+```
+
+```
+當視窗介面被發明後，逐漸取代命令列介面，成為主要的使用者介面。
+```
+## 行程
+`程式`程序員寫出來的文字行檔案。
+`執行檔`在程式寫完後，使用編譯器或組譯器將程式轉換成可執行檔。
+`行程`作業系統可以將執行檔載入到記憶體後開始執行，這個執行中的程式就稱為行程。
+
+## 多工 Multtasking
+`電腦與作業系統當中，具備同時執行多個程式的能力。`
+
+### 協同式多工
+`偽多工系統`，把多個程式一個一個執行。任何一個程式當機都會到導致系統失效。
+
+### 單行程sys v.s 多工sys
+![xingcheng]()
+
+## 行程動作
+1. 使用CPU `計算`
+2. 使用Input/Output
+![xc-dongzuo]()
+![xc-]()
+
+## 排程
+### 排程問題
+`DEFINE`
+```
+當 "執行" 狀態的行程因為輸出入而暫停時，
+假如系統當中有許多 "就緒" 的行程等待被執行。
+那麼，到底哪一個行程應該被挑選出來執行呢? 
+```
+`IMPORTANCE`
+```
+是作業系統的效能關鍵so有很多排程的方法以解決此問題。
+```
+### 方法
+- 基本排程方法
+    1. 先做排程 FCFS (First-Come, First Served)
+    2. 最短工作優先排程 SJF (Shortest Job First)
+    3. 最短剩餘優先排程 SRF (Shortest Remaining First)
+    4. 優先權排程 PS (Priority Scheduling)
+    _5. 循環分時排程 RR (Round-Robin Scheduling)_
+- 綜合性排程
+    1. 多層佇列排程 (Multilevel Queue Scheduling)
+    2. 多層反饋佇列排程 (Multilevel Feedback Queue Scheduling)
+
+#### 循環分時排程 RR (Round-Robin Scheduling)
+- `實務上最常使用的方法`
+    - 為行程事先分配一個時間片段 T (Time Slice)，然後才切換到該行程中。
+    - 切換到某行程之前，排程系統先設定 T 時間後應發生時間中斷，然後才將CPU的控制全交給該行程。
+    - 一旦時間片段 T 被用盡之後，中斷就會發生，於是排程系統就能透過中斷取回CPU的控制權，然後切換到下一個行程，以防止某行程霸佔CPU過久而導致其他行程無法執行
+
+## 內文切換
+```md
+當排程器選定下一個行程之後，必須進行 `內文切換` 的動作，將 CPU 交給該行程執行
+```
+```
+內文切換是將一個行程從CPU中取出，換成另一個行程進入CPU執行的動作。
+```
+```
+由於內文切換的動作經常發生，而且該動作進行時必須進行大量暫存器的存取，所以會以組合lang撰寫。
+```
+```
+內文切換的動作與 CPU 的設計密切相關，往往因平台的不同，內文切換的程式碼也就完全不同，當OS配植入 (porting) 到另一個平台之時，內文切換的程式通常必須完全重寫。
+```
+
+## 資料共享方法
+```
+通常每一個程式都是一個行程，但也有可能一個程式會分類出多個行程。
+```
+```
+但即便如此，各個行程之間通常是獨立執行的，互相之間不能共享資料。
+```
+```md
+如果想要讓行程能共享某些資料，通常有下面兩種方式:
+1. 讓行程之間能透過作業系統的通訊機制互相聯絡。
+2. 使用執行緒 (Thread) 的機制取代行程，這些執行緒之間由於共用所有記憶體空間，因此可以共用全域變數。
+```
+
+## 執行緒 Thread
+`DEFINE`
+```md
+- 又稱為輕量級的行程 (Light Weight Process)
+- 執行緒之間會公用記憶體空間和相關資源
+- 在切換時只需保存暫存器，切換動作相當快速
+```
+### 行程 vs 執行緒
+|       | 行程      | 執行緒    |
+|-------| --------- | ---------|
+|記憶體  | `獨立`記憶體管理單元 | `公用`記憶體管理單元，像是函數|
+|映射表  |`獨立`映射表，切換需更換|切換時無需更換|
+|切換速度|slow|fast|
+
+## 競爭狀況 & 臨界區間
+```md
+如果兩個執行緒 P1、 P2 同時修改某個變數 V1的值為 X1，X2，
+那麼在修改完畢之後V1的直也可能是X1，也可能是X2，
+甚至是其他值，這種不明確的情形被稱為 "競爭狀況" ，
+而這些修改共用變數的程式區段則被稱為 "臨界區間" 。
+```
+## `解決辦法`行程同步機制
+- 用途
+    - 利用鎖定(互斥鎖)等方式，避免兩個行程同時進入臨界區間的可能性，以便防止競爭情況的發生，但如果程式寫的不好，有可能會發生死結的問題。
+- 方法
+    1. 禁止中斷
+    2. 支援同步的硬體
+    3. 利用 "號誌" 等 "鎖定機制"
+
+## Memory management
+### 用途
+```
+有效的管理記憶體除了能提高電腦效率之外，還可以保護電腦不受到駭客或惡意程式的入侵
+```
+### 分配 與 回收heap in C
+> 分配 `malloc()`
+> 回收 `free()`
+
+### 分配策略
+`最常用`
+1. 最先符合法 First Fit : 
+> 從串列開頭開始尋找，然後將所找到的第一個足夠大的區塊分配給該程式。
+2. `下一個符合法 Next-Fit`: 
+> 使用環狀串列的結構，每次都從上一次搜尋停止的點開始搜尋，然後將所找到的第一個足夠大的區塊分配給該程式。
+3. 最佳符合法 Best-Fit : 
+> 從頭到尾搜尋整個串列一遍，然後將大小最接近的可用區塊分配給該程式。
+4. 最差符合法 Worst-Fit : 
+> 將大小最大的區塊分配給該程式，以便留下較大的剩餘區塊給其他程序。
+
+### 記憶體不足
+`使用malloc()無法找到可用空加`
+1. 直接回報錯誤
+2. **處裡記憶體不足的狀況**
+
+### 處理方法
+1. 記憶體聚集法 Memory Compaction
+> 將記憶體重新搬動，以便將分散的小型可用區塊聚集為大型可用區塊，然後再試圖分配使用程式的方法。但是記憶體聚集的代價非常高，需要耗費大量的時間搬移記憶體，因此在現代的系統中少被使用。
+2. 垃圾蒐集法 Garbage Collection Algorithm
+> 利用程式自動回收記憶體。在使用垃圾蒐集法的程式中，通常不需要由程式主動釋放記憶體，因為垃圾蒐集系統會在記憶體不足時被啟動，以蒐集記憶體中已經沒有被任何程式變數指到的記憶體區塊，然後再將這些區塊標示為可用區塊，以便回收使用。
+
+> Java 的 JVM 與微軟的 .NET 平台都使用垃圾蒐集法。
+
+### 記憶體管理單元 MMU
+```
+記憶體除了可以用來儲存資料外，還可以用來儲存程式，在程式被啟動之前，必須先被載入到記憶體中。
+```
+```
+作業系統必須決定要將程式載入到哪裡? 特別是針對多工系統而言，作業系統必須有效的分配記憶體給各個行程，才能將更多的行程同時放入記憶體當中執行，提升多工的能力。
+```
+```
+在管理記憶體的時候，通常需要硬體的MMU配合，才能有效管理記憶體，並防止異常的存取行為。
+```
+#### 常見 MMU硬體
+- `重定位暫存器` 最簡單的暫存器，存在安全疑慮
+![MMU-1]()
+- `基底界線暫存器` 多了基底/界線功能，提供硬體保護措施
+![MMU-2]()
+- `分段表` 分段機制，含many基底界線暫存器
+![MMU-3]()
+- `分頁表` 分頁機制，一直讀分頁表速度會很慢，所以裡面有TLB，讀取速度會變快
+![MMU-4]()
+
+## 磁區結構
+### 磁區分配
+> 檔案系統在分配磁碟空間時，通常以一種固定大小的磁區為單位，進行區塊分配動作
+### 組織方式
+> 要管理這些磁區，必須使用下面兩種資料結構
+1. 鏈結串列法 Linked List
+    - 使用`結串列Linked List`紀錄可用區塊，鏈結法乃是在可用磁區中，紀錄下一個可用磁區的代號，將可用磁區一個一個串接起來。
+    - 此結構的效率很差，較好的方法是將相鄰的磁區組成群組(Group)，而非單一區塊，這有助於縮短鏈結串列的長度，並藉由一次分配數個磁區而提升效率。因此鏈結串列的組織方法通常會採用磁區群組模式，而非單一磁區的鏈結方法。
+2. **位元映射法 Bit mapped**
+    - 以位元映射法紀錄可用區塊，將整個磁碟的映射位元儲存在數個磁區中。
+    - 如果磁碟大小為 1G，而每個磁區大小為 1K，總共會有 1G/1K = 1M 個磁區。我們可以用 1M/8 = 0.125MB 的磁碟空間，儲存整個磁碟的位元映射地圖。由於每個磁碟大小為 1K，因此整個映射圖可以被放在 0~124 號磁區中，於是我們可以用 125 個磁區紀錄整顆硬碟的一百萬個磁區之使用狀況，效率非常高，是相當經濟且快速的實作方式。
+
+### I/O sys
+> 如果沒有輸出入系統，程式設計師就必須研究裝置的路線配置方式。假如裝置是採用記憶體映射機制連接到電腦上，程式設計師就必須知道記憶體映射的方式，包含每一個位元或元組在此映射機制下所代表的意義，然後才能開始撰寫程式，很容易導致錯誤和Bug的發生。
+#### 主要目的
+- 將複雜且多樣的輸出入裝置，透過函數包裝後，提供給程式設計師使用。
+> open()、fopen()、write()、read()....
+- 讓程式設計師很方便的使用這些輸出入函數，而不需要詳細了解輸出入裝置的運作方式和細節
+
+### 驅動 sys
+#### 介紹
+```
+控制輸出入裝置，以供作業系統與設計師呼叫使用的程式
+```
+```
+驅動程式可以讓外部的程式碼跟作業系統交互，讓我們可以靈活的新增功能
+```
+#### 作業系統呼叫驅動程式的方法
+```
+驅動程式會將一些函數指標傳遞給作業系統，讓作業系統記住這些函數。
+```
+```
+作業系統會在有該裝置的輸出入需求時，呼叫這些函數。
+```
+```
+這種 "註冊-呼叫" 機制是驅動程式常用的方式。而這些函數通常被稱為反向呼叫函數 (Call Back Function)。
+```
+
+## Linux
+### 基本架構
+![linux]()
+
+### 行程管理
+- 使用 `fork()` 分叉出新行程
+- 使用 `execvp(prog, arg_list)` 將新行程替換為另一個程式(會把現在運行程式停掉，執行其他指令或程式)
+
+### 執行緒
+- 使用 `pthread` 函式庫
+- 使用 `pthread_create()` 建立新執行緒
+- 使用 `sleep()` 暫停一段時間
+
+### 驅動程式
+- 功能
+> 所有的驅動程式必須支援檔案 (file) 的操作 (file_operations) ，以便將裝置偽裝檔案，供作業系統與應用程式進行呼叫。
+- example
+> 字元類的裝置 (Character Device; c)
+    - 又被稱為串流裝置 Stream Device
+    - 像是鍵盤、滑鼠、印表機等
+    - 必須支援基本的檔案操作，像是 `open()、read()、ioctl()...`
+    - 採用 `註冊-反向呼叫` 機制，掛載驅動程式
+
+### 指令
+
+> `ps` ➙ 可以查看行程
+
+> `ps -all` ➙ 可以在Linux系統裡面看到所有的行程，作業系統的TTY通常是??，作業系統使用fork可以創造出多個行程，行程管理系統利用多工，讓很多行程可以一起運行。
+
+> `kill PID` ➙ 可以針對行程的PID做刪除
+
+> `gcc file -lpthread` ➙ 使用gcc編譯file，有用thread函式庫
+
+***
+
+# 0420w10
+***
+
+# 0427w11
+
+***
+
+# 0504w12
+***
+
+# 0511w13
+***
+
+# 0518w14
+***
+
+# 0525w15
+***
+
+# 0601w16
+***
+
+# 0608w17
+***
+
+# 0615w18
