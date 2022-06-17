@@ -1928,9 +1928,11 @@ int main() {
 ```
 
 ### Zombie
+
 `記憶體會被占用`如果可以遠端讓別人的電腦使用fork指令，就會讓電腦爆炸(殭屍炸彈)
-***
+
 1. zombie.c
+
 ```c
 #include <stdlib.h>
 #include <sys/types.h>
@@ -1951,10 +1953,704 @@ int main () {
 
 ```
 
+***
+
 # 0504w12
+
+## File System
+
+`Linux` _標準輸入: 0_、_標準輸出: 1_、_標準錯誤: 2_
+
+
+### IO
+
+1. io1.c
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#define SMAX 128
+
+int main() {
+  // unix 預設sys函數: open read write
+  // O_CREAT檔案不存在就創造，檔案存在就開啟，O_RDWR ➙ 檔案可讀可寫
+  int a = open("a.txt", O_RDWR);                // C 語言標準函式庫 fopen()，傳回file*
+  int b = open("b.txt", O_CREAT|O_RDWR, 0644);  // 後面的數字代表權限 rw-r--r--
+  char text[SMAX];
+  int n = read(a, text, SMAX);                  // ➙讀了幾bytes 
+                                                // C 標準函式庫 fread()
+  printf("n=%d\n", n);  
+  write(b, text, n);
+  printf("a=%d, b=%d\n", a, b);                 // a=3, b=4 (0~2被IO占掉了)
+}
+```
+
+
+### Echo
+
+1. echo1.c
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#define SMAX 128
+
+int main() {
+  char line[SMAX];
+  int n = read(0, line, SMAX);    // 從 0 (標準輸入 stdin:鍵盤) 讀入一行字 line
+  line[n] = '\0';                 // 字串結尾
+  write(1, line, n);              // line 輸出到 1 (標準輸出 stdout)
+  write(2, line, n);              // line 輸出到 2 (標準錯誤 stderr)
+}
+// 等終端輸入，再輸出輸入的字符兩次
+```
+
+2. fecho1.c
+
+`標準輸入(0) 終端 ➙ a.txt / 標準輸出(1)從螢幕 ➙ b.txt`
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#define SMAX 128
+
+int main() {
+  close(0);                           // 關閉標準輸入 stdin
+  close(1);                           // 關閉標準輸出 stdout
+  int a = open("a.txt", O_RDWR);                // open會找沒被使用-最小檔案代號 0
+  int b = open("b.txt", O_CREAT|O_RDWR, 0644);  // open會找沒被使用-最小檔案代號 1
+  char line[SMAX];
+  gets(line);                         // 從 0 (a.txt) 讀入一行字 line
+  puts(line);                         // 輸出 line ➙ 1 (b.txt)
+  printf("a=%d, b=%d\n", a, b);
+}
+```
+
+
+3. fecho2.c
+
+`same` but use dup2()
+
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#define SMAX 128
+
+int main() {
+  int fda = open("a.txt", O_RDWR);          // 打開檔案 a.txt 並取得代號 fda
+  int fdb = open("b.txt", O_CREAT|O_RDWR, 0644);  // 打開檔案 b.txt 並取得代號 fdb
+  dup2(fda, 0);                             // 複製 fda 到 0 (stdin)
+  dup2(fdb, 1);                             // 複製 fdb 到 1 (stdout)
+  char line[SMAX];
+  gets(line);                               // 從 0 (a.txt) 讀入一行字 line
+  puts(line);                               // 輸出 line 到 1 (b.txt)
+}
+```
+
+
+### stderr
+
+1. stder1.c
+
+```c
+#include <stdio.h>
+
+int main() {
+  // fprintf 輸出 標準輸出 & 標準錯誤 ➙ 螢幕上
+  fprintf(stdout, "Some message!\n");   // 1
+  fprintf(stderr, "Warning: xxx\n");    // 2
+  fprintf(stderr, "Error: yyy\n");
+}
+```
+2. stderr2.c
+
+`把 錯誤 輸出 ➙ 一個檔案裏面，可作log檔`
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <fcntl.h>
+
+int main() {
+  // O_APPEND代表檔案會往後加入新的內容而不會取代原先內容
+  int fdb = open("log.txt", O_APPEND|O_CREAT|O_RDWR, 0644);  // 打開檔案 log.txt 並取得代號 fdb
+  dup2(fdb, 2); // copy fdb 檔案描述子 ➙ 2 (stderr)
+  fprintf(stderr, "Warning: xxx\n");
+  fprintf(stderr, "Error: yyy\n");
+}
+```
+### shell
+`C`
+1. myshell1.c
+
+> 類似bash的東西，不過無法使用cd
+```c
+#include "../myshell.h"
+
+int main(int argc, char *argv[]) {
+  char path[SMAX], cmd[SMAX];
+  getcwd(path, SMAX-1);              // 取得初始路徑
+  while (1) {                        // 不斷等待使用者輸入命令並執行之
+    printf("myshell:%s $ ", path);   // 顯示提示訊息，目前路徑位置
+    fgets(cmd, SMAX-1, stdin);       // wait for user 輸入命令
+    system(cmd);                     // execute in child
+}
+```
+2. myshell2.c
+> 可使用cd, 用path.txt紀錄目前路徑
+```c
+#include "../myshell.h"
+
+// 將檔案讀入成為字串
+int readText(char *file, char *text, int size) {
+  FILE *f = fopen(file, "r");
+  int n = fread(text, 1, size, f);
+  fclose(f);
+  return n;
+}
+
+int main(int argc, char *argv[]) {
+  char ipath[SMAX], path[SMAX], cmd[SMAX], fullcmd[SMAX], pathFile[SMAX];
+  getcwd(ipath, SMAX-1); // 取得初始路徑
+  strcpy(path, ipath);   // path = ipath
+  sprintf(pathFile, "%s/path.txt", ipath); // pathFile=<ipath>/path.txt
+  while (1) { // 不斷等待使用者輸入命令並執行之
+    printf("myshell:%s $ ", path); // 顯示提示訊息
+    fgets(cmd, SMAX-1, stdin);                     // 等待使用者輸入命令
+    strtok(cmd, "\n");             // 切掉 \n
+    if (strcmp(cmd, "exit")==0) break;
+    sprintf(fullcmd, "cd %s;%s;pwd>%s", path, cmd, pathFile); // fullcmd = 切到 path; 使用者輸入的命令; 將路徑存入 pathFile 中。
+    system(fullcmd);               // 執行 fullcmd 
+    readText(pathFile, path, SMAX);// 讀 pathFile 檔取得路徑
+    strtok(path, "\n");            // 切掉 \n
+  }
+}
+```
+## Net
+Use `C` & `socket` to connect Net
+
+### Timer
+1. time.c
+
+`simple counter without net`
+```c
+#include <stdio.h>
+#include <unistd.h>
+#include <time.h>     // 時間函數
+
+int main(int argc, char *argv[]) {
+  while(1) {
+    time_t ticks = time(NULL);
+    printf("%.24s\n", ctime(&ticks));
+    sleep(1);
+  }
+}
+```
+`sprintf(str, "%s%d", name, age)` 把字串印到str上面
+`snprintf` (限制長度)
+
+### Server
+1. server.c
+
+`socket` ➙ `bind` ➙ `listen` ➙ `accept` ➙ `send/recv` ➙ `close`
+
+```c
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <netinet/in.h>
+#include <netdb.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <errno.h>
+#include <arpa/inet.h>
+#include <time.h>
+#include <assert.h>
+#include <sys/wait.h>
+
+#define PORT 8080
+// 通常會把上面這些都丟到 .h檔案裏面
+
+int main(int argc, char *argv[]) {
+  // 創建socket object，可以讀取這個物件拿到client資料
+  int listenfd = socket(AF_INET, SOCK_STREAM, 0); 
+  assert(listenfd >= 0);
+  
+  // 創建結構
+  struct sockaddr_in serv_addr;
+  memset(&serv_addr, 0, sizeof(serv_addr));
+  serv_addr.sin_family = AF_INET;  // 使用IPv4
+  serv_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+  serv_addr.sin_port = htons(PORT);  // htonl代表轉成bit
+
+  // bind 綁定地址
+  assert(bind(listenfd, (struct sockaddr*)&serv_addr, sizeof(serv_addr)) >= 0);
+  // listen 設置監聽，最多十個同時連線
+  assert(listen(listenfd, 10) >= 0);
+  
+  // 設置文字置放區域
+  char sendBuff[1025];
+  memset(sendBuff, 0, sizeof(sendBuff));
+    
+  // send/recv
+  while(1) {
+    // blocking的函數，一定要有人連進來才會讀取下一行
+    int connfd = accept(listenfd, (struct sockaddr*)NULL, NULL); // recv
+    assert(connfd >= 0);
+    // 取得時間(1970年開始到現在的秒數)，並用ctime把tick變成有形式的樣子，
+    time_t ticks = time(NULL);
+    snprintf(sendBuff, sizeof(sendBuff), "%.24s\r\n", ctime(&ticks));   
+    assert(write(connfd, sendBuff, strlen(sendBuff)) >=0);  // send
+    close(connfd);
+    sleep(1);
+  }
+}
+```
+### Client
+
+`socket` ➙ `connect` ➙ `send/recv` ➙ `close`
+
+1. client.c
+```c
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <netinet/in.h>
+#include <netdb.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <errno.h>
+#include <arpa/inet.h>
+#include <time.h>
+#include <assert.h>
+#include <sys/wait.h>
+
+#define PORT 8080
+
+int main(int argc, char *argv[]) {
+  struct sockaddr_in serv_addr;
+  memset(&serv_addr, 0, sizeof(serv_addr));  // 把特定區域的值初始化
+  serv_addr.sin_family = AF_INET;
+  serv_addr.sin_port = htons(PORT);
+  assert(inet_pton(AF_INET, "127.0.0.1", &serv_addr.sin_addr) > 0);
+
+  // 創建socket object ➙ 讀取物件拿到server資料
+  int sockfd = socket(AF_INET, SOCK_STREAM, 0);
+  assert(sockfd >=0);
+  
+  // connect: 連線到 server
+  assert(connect(sockfd, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) >= 0);
+  char recvBuff[1024];
+  int n;
+  while ((n = read(sockfd, recvBuff, sizeof(recvBuff)-1)) > 0) {  // recv
+    recvBuff[n] = 0;
+    fputs(recvBuff, stdout);  // send
+  }
+  return 0;
+}
+```
+### Connection
+1. net.c
+```c
+#include "net.h"
+
+char ip[SMAX];
+
+char *host_to_ip(char *hostname, char *ip) { // 查出 host 對應的 ip
+	struct hostent *host = gethostbyname(hostname);
+	/*
+	char **pp;
+	printf("hostname=%s\n", host->h_name);
+	for (pp=host->h_aliases; *pp != NULL; pp++)
+		printf("  alias:%s\n", *pp);
+	for (pp=host->h_addr_list; *pp != NULL; pp++)
+		printf("  address:%s\n", inet_ntop(host->h_addrtype, *pp, ip, SMAX));
+	printf("  ip=%s\n", ip);
+	*/
+	inet_ntop(host->h_addrtype, host->h_addr_list[0], ip, SMAX); // 取第一個 IP
+	return ip;
+}
+/* // 這個在"net.h"有定義
+typedef struct net_t{
+...
+} net_t; // 這樣可以直接呼叫net_t，不用寫 struct net_t
+*/
+int net_init(net_t *net, int protocol, int side, int port, char *host) {
+	memset(net, 0, sizeof(net_t));
+	net->protocol = protocol; // net是struct
+    //(*net).protocal = protocal;
+	net->side = side;
+	net->port = port;
+	net->serv_ip = (side==CLIENT) ? host_to_ip(host, ip) : "127.0.0.1";
+	int socketType = (protocol == TCP) ? SOCK_STREAM : SOCK_DGRAM;
+	net->sock_fd = socket(AF_INET, socketType, 0);
+  assert(net->sock_fd >= 0);
+	net->serv_addr.sin_family = AF_INET;
+	net->serv_addr.sin_addr.s_addr = (side == SERVER) ? htonl(INADDR_ANY) : inet_addr(net->serv_ip);
+	net->serv_addr.sin_port = htons(net->port);
+  return 0;
+}
+
+int net_connect(net_t *net) {
+	int r = connect(net->sock_fd, (struct sockaddr *)&net->serv_addr, sizeof(net->serv_addr));
+	// assert(r>=0);
+	return r;
+}
+
+int net_bind(net_t *net) {
+	int r = bind(net->sock_fd, (struct sockaddr*)&net->serv_addr, sizeof(net->serv_addr));
+	assert(r>=0);
+	return r;
+}
+
+int net_listen(net_t *net) {
+	int r = listen(net->sock_fd, 10); // 最多10同時連線
+	assert(r>=0);
+	return r;
+}
+
+int net_accept(net_t *net) {
+	int r = accept(net->sock_fd, (struct sockaddr*)NULL, NULL);
+	assert(r>=0);
+	return r;
+}
+
+int net_close(net_t *net) {
+	shutdown(net->sock_fd, SHUT_WR);
+	close(net->sock_fd);
+	return 0;
+}
+```
+
 ***
 
 # 0511w13
+
+## HTTP Server
+
+### Hello World
+
+1. headPrintServer.c
+
+`create webpage include 'Hello World'`
+
+```c
+#include "../net.h"
+ 
+
+char response[] = "HTTP/1.1 200 OK\r\n"  // 響應行  版本 響應碼 附加信息
+"Content-Type: text/plain; charset=UTF-8\r\n"  // 響應頭
+"Content-Length: 14\r\n\r\n"
+"Hello World!\r\n";  //響應體
+
+int main(int argc, char *argv[]) {
+    int port = (argc >= 2) ? atoi(argv[1]) : PORT;
+    net_t net;
+    net_init(&net, TCP, SERVER, port, NULL);
+    net_bind(&net);
+    net_listen(&net);
+    printf("Server started at port: %d\n", net.port);
+    while (1) {
+        int client_fd = net_accept(&net);  // 阻塞函數，等待用戶連接
+        if (client_fd == -1) {
+            printf("Can't accept");
+            continue;
+    	}
+        // == 取得表頭並印出來 ==
+        char header[TMAX];
+        int len = read(client_fd, header, TMAX);
+        header[len] = '\0';
+        printf("===========header=============\n%s\n", header);
+        write(client_fd, response, sizeof(response) - 1); /*-1:'\0'*/
+        close(client_fd);
+  	}
+}
+```
+### Connect
+1. helloWebServer.c
+
+`lient訊息 ➙ Server` `only one time`
+
+```c
+#include "../net.h"
+ 
+char response[] = "HTTP/1.1 200 OK\r\n"
+"Content-Type: text/plain; charset=UTF-8\r\n"
+"Content-Length: 14\r\n\r\n"
+"Hello World!\r\n";
+
+int main(int argc, char *argv[]) {
+    int port = (argc >= 2) ? atoi(argv[1]) : PORT;
+    net_t net;
+    net_init(&net, TCP, SERVER, port, NULL);
+    net_bind(&net);
+    net_listen(&net);
+    printf("Server started at port: %d\n", net.port);
+    int count=0;
+    while (1) {
+        int client_fd = net_accept(&net);  // recv
+        printf("%d:got connection, client_fd=%d\n", count++, client_fd);
+        int n = write(client_fd, response, strlen(response)); // send
+        fsync(client_fd);                  // 把緩衝區清出去，強制送出所有訊息
+        assert(n > 0);
+        sleep(1);                          // 一秒處理一個請求
+        close(client_fd);
+    }
+}
+```
+
+### Response
+1. htmlServer.c
+```c
+#include "../net.h"
+#include "httpd.h"
+
+int main(int argc, char *argv[]) {
+    int port = (argc >= 2) ? atoi(argv[1]) : PORT;
+    net_t net;
+    net_init(&net, TCP, SERVER, port, NULL);
+    net_bind(&net);
+    net_listen(&net);
+    printf("Server started at port: %d\n", net.port);
+    while (1) {
+        int client_fd = net_accept(&net);
+        if (client_fd == -1) {
+            printf("Can't accept");
+            continue;
+        }
+        char header[TMAX], path[SMAX];
+        readHeader(client_fd, header);
+        printf("===========header=============\n%s\n", header);
+        parseHeader(header, path);
+        printf("path=%s\n", path);
+        if (strstr(path, ".htm") != NULL) {
+            printf("path contain .htm\n");
+            responseFile(client_fd, path);  // 拿到資料丟回去到網站
+        } else {
+            printf("not html => no response!\n");
+        }
+        sleep(1);
+        close(client_fd);
+  	}
+}
+```
+### Thread
+1. htmlThreadServer.c
+
+運用`mutithread`把`效能`丟給 OS 處理
+```c
+#include <pthread.h>
+#include "../net.h"
+#include "httpd.h"
+
+void *serve(void *argu) {
+    int client_fd = *(int*) argu;
+    if (client_fd == -1) {
+        printf("Can't accept");
+        return NULL;
+    }
+    char header[TMAX], path[SMAX];
+    readHeader(client_fd, header);
+    printf("===========header=============\n%s\n", header);
+    parseHeader(header, path);
+    printf("path=%s\n", path);
+    if (strstr(path, ".htm") != NULL) {  // strstr是找子字串，尋找副檔名 ".htm"
+        printf("path contain .htm\n");
+        responseFile(client_fd, path);  // 回應檔案到路徑上
+    } else {
+        printf("not html => no response!\n");
+    }
+    sleep(1);
+    close(client_fd);
+    return NULL;
+}
+
+int main(int argc, char *argv[]) {
+    int port = (argc >= 2) ? atoi(argv[1]) : PORT;
+    net_t net;
+    net_init(&net, TCP, SERVER, port, NULL);
+    net_bind(&net);
+    net_listen(&net);
+    printf("Server started at port: %d\n", net.port);
+    while (1) {
+        int client_fd = net_accept(&net);
+        pthread_t thread1;
+        pthread_create(&thread1, NULL, &serve, &client_fd); 
+        //最方便的模式 but 效能不是最好的 / 使用epoll會把效能提升更高
+    }
+}
+```
+2. http.c
+```c
+#include "httpd.h"
+
+void readHeader(int client_fd, char *header) {
+  int len = read(client_fd, header, TMAX);
+  header[len] = '\0';
+}
+
+void parseHeader(char *header, char *path) {
+  sscanf(header, "GET %s HTTP/", path);
+}
+
+void responseFile(int client_fd, char *path) {
+  char text[TMAX], response[TMAX], fpath[SMAX];
+  sprintf(fpath, "./web%s", path); // ex: fpath = ./web/hello.html
+  printf("responseFile:fpath=%s\n", fpath);
+  FILE *file = fopen(fpath, "r");
+  int len;
+  if (file == NULL) {
+    strcpy(text, "<html><body><h1>File not Found!</h1></body></html>");
+    len = strlen(text);
+  } else {
+    len = fread(text, 1, TMAX, file);
+    text[len] = '\0';
+  }
+  sprintf(response, "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: text/html; charset=UTF-8\r\n"
+                    "Content-Length: %d\r\n\r\n%s", len, text);
+  write(client_fd, response, strlen(response));
+}
+```
+3. http.h
+```c
+#ifndef __HTTPD_H__   // 引用防護，also #pragma once //避免重複定義
+#define __HTTPD_H__
+
+#include "../net.h"
+
+void readHeader(int client_fd, char *header);
+void parseHeader(char *header, char *path);
+void responseFile(int client_fd, char *path);
+
+#endif
+```
+4. net.h
+```c
+#ifndef __NET_H__
+#define __NET_H__
+
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <netinet/in.h>
+#include <netdb.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <errno.h>
+#include <arpa/inet.h>
+#include <time.h>
+#include <assert.h>
+#include <sys/wait.h>
+#include <sys/errno.h>
+
+#define PORT 8080
+#define SMAX 256
+#define TMAX 65536
+#define ENDTAG "<__end__>"
+
+enum { CLIENT, SERVER };
+enum { TCP, UDP };
+
+typedef struct _net_t {
+  char *serv_ip;
+  struct sockaddr_in serv_addr;
+  int sock_fd, port, side, protocol;
+} net_t;
+
+int net_init(net_t *net, int protocol, int side, int port, char *host);
+int net_connect(net_t *net);
+int net_bind(net_t *net);
+int net_listen(net_t *net);
+int net_accept(net_t *net);
+int net_close(net_t *net);
+
+#endif
+```
+
+5. net.c
+```c
+#include "net.h"
+
+char ip[SMAX];
+
+char *host_to_ip(char *hostname, char *ip) { // 查出 host 對應的 ip
+	struct hostent *host = gethostbyname(hostname);
+	/*
+	char **pp;
+	printf("hostname=%s\n", host->h_name);
+	for (pp=host->h_aliases; *pp != NULL; pp++)
+		printf("  alias:%s\n", *pp);
+	for (pp=host->h_addr_list; *pp != NULL; pp++)
+		printf("  address:%s\n", inet_ntop(host->h_addrtype, *pp, ip, SMAX));
+	printf("  ip=%s\n", ip);
+	*/
+	inet_ntop(host->h_addrtype, host->h_addr_list[0], ip, SMAX); // 取第一個 IP
+	return ip;
+}
+
+int net_init(net_t *net, int protocol, int side, int port, char *host) {
+	memset(net, 0, sizeof(net_t));
+	net->protocol = protocol;
+	net->side = side;
+	net->port = port;
+	net->serv_ip = (side==CLIENT) ? host_to_ip(host, ip) : "127.0.0.1";
+	int socketType = (protocol == TCP) ? SOCK_STREAM : SOCK_DGRAM;
+	net->sock_fd = socket(AF_INET, socketType, 0);
+  assert(net->sock_fd >= 0);
+	net->serv_addr.sin_family = AF_INET;
+	net->serv_addr.sin_addr.s_addr = (side == SERVER) ? htonl(INADDR_ANY) : inet_addr(net->serv_ip);
+	net->serv_addr.sin_port = htons(net->port);
+  return 0;
+}
+
+int net_connect(net_t *net) {
+	int r = connect(net->sock_fd, (struct sockaddr *)&net->serv_addr, sizeof(net->serv_addr));
+	// assert(r>=0);
+	return r;
+}
+
+int net_bind(net_t *net) {
+	int r = bind(net->sock_fd, (struct sockaddr*)&net->serv_addr, sizeof(net->serv_addr));
+	assert(r>=0);
+	return r;
+}
+
+int net_listen(net_t *net) {
+	int r = listen(net->sock_fd, 10); // 最多十個同時連線
+	assert(r>=0);
+	return r;
+}
+
+int net_accept(net_t *net) {
+	int r = accept(net->sock_fd, (struct sockaddr*)NULL, NULL);
+	assert(r>=0);
+	return r;
+}
+
+int net_close(net_t *net) {
+	shutdown(net->sock_fd, SHUT_WR);
+	close(net->sock_fd);
+	return 0;
+}
+```
+use `gbd` debug
+
+### 提升效能
+
+`epoll` 
+
+
 ***
 
 # 0518w14
