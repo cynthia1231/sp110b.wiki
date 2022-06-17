@@ -3002,27 +3002,3 @@ Review `socket`
 server: socket ➙ bind ➙ listen ➙ accept ➙ send/recv ➙ close
 client: socket ➙ connect ➙ send/recv ➙ close
 ```
-
-
-### poll
-
-### epoll
-
-## Some `Special` Functions
-
-
-
-
-
-***
-
-# 0525w15
-***
-
-# 0601w16
-***
-
-# 0608w17
-***
-
-# 0615w18
