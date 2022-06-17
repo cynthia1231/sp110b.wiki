@@ -2646,14 +2646,374 @@ int net_close(net_t *net) {
 ```
 use `gbd` debug
 
-### 提升效能
+### 提升效能'
 
 `epoll` 
-
 
 ***
 
 # 0518w14
+## Inter-Process Communication
+Inter-Process Communication`IPC` ➙ 行程之間的通訊
+使用多種同樣功能(chat.c，我寫入 = 你讀取)的程式碼來說明通訊的運作方式
+
+> `fifo` 、 `mmap` 、 `msgQ` ➙ 同一台電腦 才能進行通訊
+> `UDP` 、 `TCP` ➙ 不同電腦
+
+### fifo
+` Linux一切皆檔案 : 管道 fifo 、硬體 device 、文件 file `
+fifo : 具名管道 ➙ 傳輸
+> 2管道，`獨立`紀錄2個視窗使用2個行程，分成2個行程，因為`read`和`fgets`都會讓行程卡住。
+`$ gcc ./chat.c -o chat`
+1. chat.c
+> 必須開兩個視窗 `./chat 1` & `./chat 0` 讓兩個程式碼互相通訊
+```c
+#include <stdio.h>
+#include <string.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#define SMAX 80
+
+int main(int argc, char *argv[]) {
+    int fd;
+    char *fifo0 = "/tmp/user0";
+    char *fifo1 = "/tmp/user1";
+    mkfifo(fifo0, 0666);
+    mkfifo(fifo1, 0666);
+
+    char *me, *you;
+    if (strcmp(argv[1], "0")) { // me:0 => you:1  // ./chat 0
+        me = fifo0;
+        you = fifo1;
+    } else { // me:1 => you:0  // ./chat 1
+        me = fifo1;
+        you = fifo0;
+    }
+
+    char msg[SMAX];
+
+    // 如果想要一個行程，就要使用輪巡的方式，不過可讀性會下降，不要用比較好。
+    if (fork() == 0) {            // 上面if是讀取對方訊息，下面是發送訊息給對方
+        // child: receive message and print (一直讀對方的訊息，讀到就印出來)
+        fd = open(you, O_RDONLY); // 開啟對方管道
+        while (1) {
+            int n = read(fd, msg, sizeof(msg));    // 讀取對方發來的訊息
+            if (n <= 0) break;                     // if 管道已經關閉 ➙ 離開
+            printf("receive: %s", msg);            // 印出訊息
+        }
+        close(fd);                                 // 關閉管道
+    } else {
+        // parent: readline and send （一直讀鍵盤，然後把訊息送給對方）
+        fd = open(me, O_WRONLY);                   // 開啟我方管道
+        while (1) {
+            fgets(msg, SMAX, stdin);               // 讀一行輸入  // 標準輸入
+            int n = write(fd, msg, strlen(msg)+1); // 將該行輸入訊息送上我方管道
+            if (n<=0) break;
+        }
+        close(fd);
+    }
+    return 0;
+}
+```
+### mmap
+> Use `共用記憶體` 完成 `chat.c`
+mmap is usual in Linux，for Communication & OS
+1. chat.c
+```c
+#include <stdio.h>
+#include <string.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define SMAX 80                      // 每一行的最大字數
+
+int main(int argc, char *argv[]) {
+    int id = argv[1][0]-'0';
+    int fd = open("chat.dat", O_RDWR | O_CREAT);
+    // 使用共用記憶體(fd文件)，分配兩個區段，可對記憶體做讀寫
+    char *buf = mmap(NULL, 2*SMAX, PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0);
+    char *myMsg, *yourMsg;
+    if (id == 0) {                   // 如果是 ./chat 0，第一段記憶體設為自己，後面一段設為對方
+        myMsg = buf;  
+        yourMsg = buf + SMAX;
+    } else {                         // 如果是 ./chat 1，第一段記憶體設為對方，後面一段設為自己
+        myMsg = buf + SMAX;
+        yourMsg = buf;
+    }
+    if (fork() == 0) {
+        // child: receive message and print
+        while (1) {
+            if (yourMsg[0] != '\0') {
+                printf("receive: %s", yourMsg);
+                yourMsg[0] = '\0';  // 收到文件，把文件清空
+            }
+        }
+    } else {
+        // parent: readline and put into myMsg in buf
+        while (1) {
+            fgets(myMsg, SMAX, stdin);
+        }
+    }
+    munmap(buf, 2*SMAX);             // 退出清空map
+    close(fd);
+    return 0;
+}
+```
+
+### msgQ
+傳送的訊息寫成`結構`，use `msgQ` 傳送
+1. chat.c
+```c
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/ipc.h>
+#include <sys/msg.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define SMAX 80
+
+struct msg_t {
+    long mtype; // type 指定要哪一種消息, 0:取第一個, >0:消息類型為 type 的第一個, <0:消息類型 <=abs(type) 的第一個。
+    char mtext[SMAX];
+};
+
+int main(int argc, char *argv[]) {
+    int id = argv[1][0]-'0';
+    int q0 = msgget((key_t) 1235, 0666|IPC_CREAT);
+    int q1 = msgget((key_t) 1236, 0666|IPC_CREAT);
+    int myQ, yourQ;
+    if (id == 0) {
+        myQ = q0;
+        yourQ = q1;
+    } else {
+        myQ = q1;
+        yourQ = q0;
+    }
+    struct msg_t msg = {.mtype=1};
+    // char msg[SMAX];
+    if (fork() == 0) {
+        // child: receive message and print
+        while (1) {
+            msgrcv(yourQ, &msg, SMAX, 0, 0);
+            printf("receive: %s", msg.mtext);
+        }
+    } else {
+        // parent: readline and put into myMsg in buf
+        while (1) {
+            fgets(msg.mtext, SMAX, stdin);
+            msgsnd(myQ, &msg, SMAX, 0);
+        }
+    }
+    return 0;
+}
+```
+
+### UDP
+`非連接導向` ➙ 不用確保順序，直接做訊息收發
+1. chat.c 
+`一個fork()，一對一 ； 多fork()，可對多人`
+```c
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <unistd.h>
+
+#define SMAX 80
+
+int main(int argc, char *argv[]) {
+    int sfd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in saddr, raddr;
+    memset(&saddr, 0, sizeof(saddr));
+    memset(&raddr, 0, sizeof(raddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_port = htons(8888);
+    char msg[SMAX];
+    if (argc==1) { // 沒輸入參數就是 server  // ./chat
+        printf("I am server...\n");
+        saddr.sin_addr.s_addr = INADDR_ANY;
+        bind(sfd, (struct sockaddr*) &saddr, sizeof(struct sockaddr));
+        socklen_t rAddrLen = sizeof(struct sockaddr);
+        int rlen = recvfrom(sfd, msg, SMAX, 0, (struct sockaddr*) &raddr, &rAddrLen);
+        printf("receive: %s from client addr %s\n", msg, inet_ntoa(raddr.sin_addr));
+    } else { // 有輸入參數(server IP)就是 client  // ./chat 127.0.0.1
+        printf("I am client...\n");
+        saddr.sin_addr.s_addr = inet_addr(argv[1]);
+        memcpy(&raddr, &saddr, sizeof(saddr));
+        char *connMsg = "<connect request>";
+        sendto(sfd, connMsg, strlen(connMsg)+1, 0, (struct sockaddr*) &saddr, sizeof(struct sockaddr));
+    }
+    if (fork() == 0) {
+        // child: receive message and print
+        while (1) {
+            socklen_t rAddrLen = sizeof(struct sockaddr);
+            recvfrom(sfd, msg, SMAX, 0, (struct sockaddr*) &raddr, &rAddrLen);
+            printf("receive: %s", msg);
+        }
+    } else {
+        // parent: readline and send msg
+        while (1) {
+            fgets(msg, SMAX, stdin);
+            sendto(sfd, msg, strlen(msg)+1, 0, (struct sockaddr*) &raddr, sizeof(struct sockaddr));
+        }
+    }
+    close(sfd);
+    return 0;
+}
+```
+
+### TCP
+`連接導向` ➙ 訊息收發之前`client`需要`connect`，`server`需要`listen`
+1. chat.c
+```c
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <unistd.h>
+
+#define SMAX 80
+
+int main(int argc, char *argv[]) {
+    int sfd = socket(AF_INET, SOCK_STREAM, 0);
+    int cfd, fd;
+    struct sockaddr_in saddr, raddr;
+    memset(&saddr, 0, sizeof(saddr));
+    memset(&raddr, 0, sizeof(raddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_port = htons(8888);
+    char msg[SMAX];
+    if (argc==1) { // server
+        printf("I am server...\n");
+        saddr.sin_addr.s_addr = INADDR_ANY;
+        bind(sfd, (struct sockaddr*) &saddr, sizeof(struct sockaddr));
+        // 設定可以被一人連線
+        listen(sfd, 1);
+        socklen_t rAddrLen = sizeof(struct sockaddr);
+        cfd = accept(sfd, (struct sockaddr*) &raddr, &rAddrLen);
+        printf("accept: cfd=%d client addr %s\n", cfd, inet_ntoa(raddr.sin_addr));
+        fd = cfd;
+    } else { // client
+        printf("I am client...\n");
+        saddr.sin_addr.s_addr = inet_addr(argv[1]);
+        // 確保連線
+        connect(sfd, (struct sockaddr*) &saddr, sizeof(struct sockaddr));
+        fd = sfd;
+        printf("connect success: sfd=%d server addr=%s\n", sfd, inet_ntoa(saddr.sin_addr));
+    }
+
+    if (fork() == 0) {
+        // child: receive message and print
+        while (1) {
+            int n = recv(fd, msg, SMAX, 0);
+            if (n <=0) break;
+            printf("receive: %s", msg);
+        }
+    } else {
+        // parent: readline and send msg
+        while (1) {
+            fgets(msg, SMAX, stdin);
+            send(fd, msg, strlen(msg)+1, 0);
+        }
+    }
+    close(sfd);
+    return 0;
+}
+```
+
+### thread
+> `thread`取代`fork`，main和receiver會同時執行
+```c
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <unistd.h>
+#include <pthread.h>
+
+#define SMAX 80
+int fd;
+
+void *receiver(void *argu) {
+    char msg[SMAX];
+    while (1) {
+        int n = recv(fd, msg, SMAX, 0);
+        if (n <=0) break;
+        printf("receive: %s", msg);
+    }
+    return NULL;
+}
+
+int main(int argc, char *argv[]) {
+    int sfd = socket(AF_INET, SOCK_STREAM, 0);
+    int cfd;
+    struct sockaddr_in saddr, raddr;
+    memset(&saddr, 0, sizeof(saddr));
+    memset(&raddr, 0, sizeof(raddr));
+    saddr.sin_family = AF_INET;
+    saddr.sin_port = htons(8888);
+    char msg[SMAX];
+    if (argc==1) { // server
+        printf("I am server...\n");
+        saddr.sin_addr.s_addr = INADDR_ANY;
+        bind(sfd, (struct sockaddr*) &saddr, sizeof(struct sockaddr));
+        listen(sfd, 1);
+        socklen_t rAddrLen = sizeof(struct sockaddr);
+        cfd = accept(sfd, (struct sockaddr*) &raddr, &rAddrLen);
+        printf("accept: cfd=%d client addr %s\n", cfd, inet_ntoa(raddr.sin_addr));
+        fd = cfd;
+    } else { // client
+        printf("I am client...\n");
+        saddr.sin_addr.s_addr = inet_addr(argv[1]);
+        connect(sfd, (struct sockaddr*) &saddr, sizeof(struct sockaddr));
+        fd = sfd;
+        printf("connect success: sfd=%d server addr=%s\n", sfd, inet_ntoa(saddr.sin_addr));
+    }
+    pthread_t thread1;     // 宣告執行緒
+    pthread_create(&thread1, NULL, &receiver, NULL);   
+    // readline and send msg
+    while (1) {
+        fgets(msg, SMAX, stdin);
+        send(fd, msg, strlen(msg)+1, 0);
+    }
+    close(sfd);
+    return 0;
+}
+```
+
+## Linux Net
+Review `socket`
+```
+server: socket ➙ bind ➙ listen ➙ accept ➙ send/recv ➙ close
+client: socket ➙ connect ➙ send/recv ➙ close
+```
+
+
+### poll
+
+### epoll
+
+## Some `Special` Functions
+
+
+
+
+
 ***
 
 # 0525w15
